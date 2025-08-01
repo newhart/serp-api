@@ -1,0 +1,971 @@
+---
+alwaysApply: true
+---
+
+# 🚀 RÈGLES CURSOR POUR API LARAVEL - PROJET SERP
+
+## 📋 CONTEXTE DU PROJET
+- **Projet** : SERP - Plateforme e-commerce pièces auto/moto + réseau social
+- **Backend** : API Laravel 10+ avec Sanctum
+- **Base de données** : MySQL avec les tables définies dans DATABASE_SCHEMA.md
+- **Architecture** : API REST + Repository Pattern + Service Layer
+- **Rôles utilisateurs** : CLIENT, VENDEUR, TRANSPORTEUR, MECANICIEN, GARAGE, GROSSISTE, PARTICULIER
+
+## 🎯 CONVENTIONS DE DÉVELOPPEMENT
+
+### Structure des fichiers Laravel
+```
+app/
+├── Http/
+│   ├── Controllers/Api/V1/
+│   │   ├── Auth/
+│   │   ├── Products/
+│   │   ├── Orders/
+│   │   ├── Social/
+│   │   └── Users/
+│   ├── Requests/
+│   ├── Resources/
+│   └── Middleware/
+├── Models/
+├── Services/
+├── Repositories/
+├── Enums/
+└── Traits/
+```
+
+### Nommage des fichiers
+- **Contrôleurs** : `ProductController`, `OrderController` (singulier)
+- **Modèles** : `Product`, `Order`, `User` (singulier)
+- **Requests** : `StoreProductRequest`, `UpdateProductRequest`
+- **Resources** : `ProductResource`, `ProductCollection`
+- **Services** : `ProductService`, `OrderService`
+- **Repositories** : `ProductRepository`, `OrderRepository`
+
+## 🔧 RÈGLES DE CODAGE
+
+### 1. Structure des Contrôleurs API
+```php
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\StoreProductRequest;
+use App\Http\Resources\ProductResource;
+use App\Services\ProductService;
+use Illuminate\Http\JsonResponse;
+
+class ProductController extends Controller
+{
+    public function __construct(
+        private ProductService $productService
+    ) {}
+
+    public function index(): JsonResponse
+    {
+        $products = $this->productService->getProducts();
+        return response()->json([
+            'success' => true,
+            'data' => ProductResource::collection($products),
+            'meta' => $products->meta()
+        ]);
+    }
+
+    public function store(StoreProductRequest $request): JsonResponse
+    {
+        $product = $this->productService->createProduct($request->validated());
+        return response()->json([
+            'success' => true,
+            'message' => 'Produit créé avec succès',
+            'data' => new ProductResource($product)
+        ], 201);
+    }
+}
+```
+
+### 2. Format de réponse JSON standardisé
+```php
+// Succès
+{
+    "success": true,
+    "message": "Message optionnel",
+    "data": {...},
+    "meta": {...}
+}
+
+// Erreur
+{
+    "success": false,
+    "message": "Message d'erreur",
+    "errors": {...}
+}
+```
+
+### 3. Structure des Models avec relations
+```php
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use App\Enums\ProductCategory;
+use App\Enums\ProductCondition;
+
+class Product extends Model
+{
+    protected $fillable = [
+        'name', 'description', 'price', 'category', 'brand',
+        'condition_type', 'in_stock', 'seller_id'
+    ];
+
+    protected $casts = [
+        'price' => 'decimal:2',
+        'vehicle_compatibility' => 'array',
+        'features' => 'array',
+        'specifications' => 'array',
+        'images' => 'array',
+        'category' => ProductCategory::class,
+        'condition_type' => ProductCondition::class,
+        'is_active' => 'boolean',
+        'is_promo' => 'boolean'
+    ];
+
+    // Relations
+    public function seller(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'seller_id');
+    }
+
+    public function reviews(): HasMany
+    {
+        return $this->hasMany(ProductReview::class);
+    }
+
+    // Scopes
+    public function scopeActive($query)
+    {
+        return $query->where('is_active', true);
+    }
+
+    public function scopeInStock($query)
+    {
+        return $query->where('in_stock', '>', 0);
+    }
+}
+```
+
+### 4. Services avec logique métier
+```php
+<?php
+
+namespace App\Services;
+
+use App\Models\Product;
+use App\Repositories\ProductRepository;
+use Illuminate\Pagination\LengthAwarePaginator;
+
+class ProductService
+{
+    public function __construct(
+        private ProductRepository $productRepository
+    ) {}
+
+    public function getProducts(array $filters = []): LengthAwarePaginator
+    {
+        return $this->productRepository->getFilteredProducts($filters);
+    }
+
+    public function createProduct(array $data): Product
+    {
+        // Logique métier avant création
+        $data['sku'] = $this->generateSKU($data);
+        
+        return $this->productRepository->create($data);
+    }
+
+    private function generateSKU(array $data): string
+    {
+        return strtoupper(substr($data['brand'], 0, 3)) . '-' . 
+               strtoupper(substr($data['category'], 0, 3)) . '-' . 
+               time();
+    }
+}
+```
+
+### 5. Repositories pour accès aux données
+```php
+<?php
+
+namespace App\Repositories;
+
+use App\Models\Product;
+use Illuminate\Pagination\LengthAwarePaginator;
+
+class ProductRepository
+{
+    public function getFilteredProducts(array $filters = []): LengthAwarePaginator
+    {
+        $query = Product::query()
+            ->with(['seller', 'reviews'])
+            ->active();
+
+        if (isset($filters['category'])) {
+            $query->where('category', $filters['category']);
+        }
+
+        if (isset($filters['brand'])) {
+            $query->where('brand', 'like', '%' . $filters['brand'] . '%');
+        }
+
+        if (isset($filters['price_min'])) {
+            $query->where('price', '>=', $filters['price_min']);
+        }
+
+        if (isset($filters['price_max'])) {
+            $query->where('price', '<=', $filters['price_max']);
+        }
+
+        return $query->paginate(20);
+    }
+
+    public function create(array $data): Product
+    {
+        return Product::create($data);
+    }
+}
+```
+
+### 6. Enums pour les constantes
+```php
+<?php
+
+namespace App\Enums;
+
+enum ProductCategory: string
+{
+    case FREINAGE = 'freinage';
+    case MOTEUR = 'moteur';
+    case SUSPENSION = 'suspension';
+    case CARROSSERIE = 'carrosserie';
+    case PNEUMATIQUES = 'pneumatiques';
+    case ELECTRICITE = 'electricite';
+
+    public function label(): string
+    {
+        return match($this) {
+            self::FREINAGE => 'Freinage',
+            self::MOTEUR => 'Moteur',
+            self::SUSPENSION => 'Suspension',
+            self::CARROSSERIE => 'Carrosserie',
+            self::PNEUMATIQUES => 'Pneumatiques',
+            self::ELECTRICITE => 'Électricité',
+        };
+    }
+}
+```
+
+## 🔐 AUTHENTIFICATION ET PERMISSIONS
+
+### Middleware de rôles
+```php
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+
+class CheckUserRole
+{
+    public function handle(Request $request, Closure $next, string ...$roles)
+    {
+        if (!$request->user() || !in_array($request->user()->role->value, $roles)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Accès non autorisé'
+            ], 403);
+        }
+
+        return $next($request);
+    }
+}
+```
+
+### Routes API avec groupes
+```php
+// routes/api.php
+Route::prefix('v1')->group(function () {
+    // Routes publiques
+    Route::post('/auth/register', [AuthController::class, 'register']);
+    Route::post('/auth/login', [AuthController::class, 'login']);
+    Route::get('/products', [ProductController::class, 'index']);
+
+    // Routes authentifiées
+    Route::middleware('auth:sanctum')->group(function () {
+        Route::post('/auth/logout', [AuthController::class, 'logout']);
+        Route::get('/auth/me', [AuthController::class, 'me']);
+
+        // Routes CLIENT
+        Route::middleware('role:CLIENT')->group(function () {
+            Route::post('/orders', [OrderController::class, 'store']);
+            Route::get('/orders', [OrderController::class, 'index']);
+        });
+
+        // Routes VENDEUR
+        Route::middleware('role:VENDEUR')->group(function () {
+            Route::post('/products', [ProductController::class, 'store']);
+            Route::put('/products/{product}', [ProductController::class, 'update']);
+            Route::get('/seller/orders', [SellerOrderController::class, 'index']);
+        });
+
+        // Routes TRANSPORTEUR
+        Route::middleware('role:TRANSPORTEUR')->group(function () {
+            Route::get('/deliveries', [DeliveryController::class, 'index']);
+            Route::put('/deliveries/{delivery}', [DeliveryController::class, 'update']);
+        });
+    });
+});
+```
+
+## 📊 VALIDATION ET REQUESTS
+
+### Form Requests avec règles personnalisées
+```php
+<?php
+
+namespace App\Http\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+use App\Enums\ProductCategory;
+use App\Enums\ProductCondition;
+
+class StoreProductRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return $this->user()->role->value === 'VENDEUR';
+    }
+
+    public function rules(): array
+    {
+        return [
+            'name' => 'required|string|max:255',
+            'description' => 'required|string',
+            'price' => 'required|numeric|min:0',
+            'category' => 'required|in:' . implode(',', array_column(ProductCategory::cases(), 'value')),
+            'brand' => 'required|string|max:100',
+            'condition_type' => 'required|in:' . implode(',', array_column(ProductCondition::cases(), 'value')),
+            'in_stock' => 'required|integer|min:0',
+            'vehicle_compatibility' => 'array',
+            'vehicle_compatibility.*' => 'string',
+            'features' => 'array',
+            'features.*' => 'string',
+            'images' => 'array|max:5',
+            'images.*' => 'image|mimes:jpeg,png,jpg|max:2048'
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'name.required' => 'Le nom du produit est obligatoire',
+            'price.required' => 'Le prix est obligatoire',
+            'category.required' => 'La catégorie est obligatoire',
+        ];
+    }
+}
+```
+
+## 🧪 TESTS AUTOMATISÉS
+
+### Structure des tests
+```php
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Models\Product;
+use App\Enums\ProductCategory;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class ProductTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_user_can_create_product()
+    {
+        $seller = User::factory()->seller()->create();
+        $this->actingAs($seller, 'sanctum');
+
+        $productData = [
+            'name' => 'Plaquettes de frein',
+            'description' => 'Plaquettes de frein haute qualité',
+            'price' => 89.99,
+            'category' => ProductCategory::FREINAGE->value,
+            'brand' => 'Bosch',
+            'condition_type' => 'neuf',
+            'in_stock' => 10
+        ];
+
+        $response = $this->postJson('/api/v1/products', $productData);
+
+        $response->assertStatus(201)
+                ->assertJson([
+                    'success' => true,
+                    'message' => 'Produit créé avec succès'
+                ]);
+
+        $this->assertDatabaseHas('products', [
+            'name' => 'Plaquettes de frein',
+            'seller_id' => $seller->id
+        ]);
+    }
+}
+```
+
+## 🎨 INSTRUCTIONS SPÉCIALES POUR CURSOR
+
+### Lorsque vous créez du code Laravel :
+
+1. **TOUJOURS utiliser** le Repository Pattern et Service Layer
+2. **TOUJOURS créer** des Form Requests pour la validation
+3. **TOUJOURS créer** des API Resources pour les réponses
+4. **TOUJOURS utiliser** les Enums pour les constantes
+5. **TOUJOURS ajouter** des tests Feature pour les endpoints
+6. **TOUJOURS respecter** le format de réponse JSON standardisé
+7. **TOUJOURS vérifier** les permissions par rôle
+8. **TOUJOURS utiliser** les relations Eloquent plutôt que les jointures manuelles
+9. **TOUJOURS ajouter** les cast appropriés dans les modèles
+10. **TOUJOURS utiliser** les scopes pour les requêtes communes
+
+### Structure automatique à créer pour chaque nouvelle entité :
+1. Migration
+2. Model avec relations et casts
+3. Repository
+4. Service
+5. Controller
+6. Form Requests (Store/Update)
+7. API Resource
+8. Tests Feature
+9. Seeder/Factory (si nécessaire)
+
+### Commandes artisan utiles à proposer :
+```bash
+# Créer une API complète pour un modèle
+php artisan make:model Product -a
+php artisan make:resource ProductResource
+php artisan make:repository ProductRepository
+php artisan make:service ProductService
+
+# Générer les seeders avec des données réalistes
+php artisan make:seeder ProductSeeder
+php artisan make:factory ProductFactory
+
+# Créer les tests
+php artisan make:test ProductTest
+```
+
+### Optimisations à toujours inclure :
+- Pagination sur les listes
+- Eager loading des relations
+- Cache pour les données statiques
+- Validation des uploads d'images
+- Logs des actions importantes
+- Rate limiting sur les API
+
+### Sécurité à toujours vérifier :
+- Authentification Sanctum
+- Autorisation par rôle
+- Validation des inputs
+- Protection CSRF (si nécessaire)
+- Sanitization des données
+- Rate limiting
+
+**🎯 OBJECTIF : Créer une API Laravel robuste, sécurisée et maintenable pour la plateforme SERP avec toutes les fonctionnalités e-commerce et réseau social.**# 🚀 RÈGLES CURSOR POUR API LARAVEL - PROJET SERP
+
+## 📋 CONTEXTE DU PROJET
+- **Projet** : SERP - Plateforme e-commerce pièces auto/moto + réseau social
+- **Backend** : API Laravel 10+ avec Sanctum
+- **Base de données** : MySQL avec les tables définies dans DATABASE_SCHEMA.md
+- **Architecture** : API REST + Repository Pattern + Service Layer
+- **Rôles utilisateurs** : CLIENT, VENDEUR, TRANSPORTEUR, MECANICIEN, GARAGE, GROSSISTE, PARTICULIER
+
+## 🎯 CONVENTIONS DE DÉVELOPPEMENT
+
+### Structure des fichiers Laravel
+```
+app/
+├── Http/
+│   ├── Controllers/Api/V1/
+│   │   ├── Auth/
+│   │   ├── Products/
+│   │   ├── Orders/
+│   │   ├── Social/
+│   │   └── Users/
+│   ├── Requests/
+│   ├── Resources/
+│   └── Middleware/
+├── Models/
+├── Services/
+├── Repositories/
+├── Enums/
+└── Traits/
+```
+
+### Nommage des fichiers
+- **Contrôleurs** : `ProductController`, `OrderController` (singulier)
+- **Modèles** : `Product`, `Order`, `User` (singulier)
+- **Requests** : `StoreProductRequest`, `UpdateProductRequest`
+- **Resources** : `ProductResource`, `ProductCollection`
+- **Services** : `ProductService`, `OrderService`
+- **Repositories** : `ProductRepository`, `OrderRepository`
+
+## 🔧 RÈGLES DE CODAGE
+
+### 1. Structure des Contrôleurs API
+```php
+<?php
+
+namespace App\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Http\Requests\StoreProductRequest;
+use App\Http\Resources\ProductResource;
+use App\Services\ProductService;
+use Illuminate\Http\JsonResponse;
+
+class ProductController extends Controller
+{
+    public function __construct(
+        private ProductService $productService
+    ) {}
+
+    public function index(): JsonResponse
+    {
+        $products = $this->productService->getProducts();
+        return response()->json([
+            'success' => true,
+            'data' => ProductResource::collection($products),
+            'meta' => $products->meta()
+        ]);
+    }
+
+    public function store(StoreProductRequest $request): JsonResponse
+    {
+        $product = $this->productService->createProduct($request->validated());
+        return response()->json([
+            'success' => true,
+            'message' => 'Produit créé avec succès',
+            'data' => new ProductResource($product)
+        ], 201);
+    }
+}
+```
+
+### 2. Format de réponse JSON standardisé
+```php
+// Succès
+{
+    "success": true,
+    "message": "Message optionnel",
+    "data": {...},
+    "meta": {...}
+}
+
+// Erreur
+{
+    "success": false,
+    "message": "Message d'erreur",
+    "errors": {...}
+}
+```
+
+### 3. Structure des Models avec relations
+```php
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use App\Enums\ProductCategory;
+use App\Enums\ProductCondition;
+
+class Product extends Model
+{
+    protected $fillable = [
+        'name', 'description', 'price', 'category', 'brand',
+        'condition_type', 'in_stock', 'seller_id'
+    ];
+
+    protected $casts = [
+        'price' => 'decimal:2',
+        'vehicle_compatibility' => 'array',
+        'features' => 'array',
+        'specifications' => 'array',
+        'images' => 'array',
+        'category' => ProductCategory::class,
+        'condition_type' => ProductCondition::class,
+        'is_active' => 'boolean',
+        'is_promo' => 'boolean'
+    ];
+
+    // Relations
+    public function seller(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'seller_id');
+    }
+
+    public function reviews(): HasMany
+    {
+        return $this->hasMany(ProductReview::class);
+    }
+
+    // Scopes
+    public function scopeActive($query)
+    {
+        return $query->where('is_active', true);
+    }
+
+    public function scopeInStock($query)
+    {
+        return $query->where('in_stock', '>', 0);
+    }
+}
+```
+
+### 4. Services avec logique métier
+```php
+<?php
+
+namespace App\Services;
+
+use App\Models\Product;
+use App\Repositories\ProductRepository;
+use Illuminate\Pagination\LengthAwarePaginator;
+
+class ProductService
+{
+    public function __construct(
+        private ProductRepository $productRepository
+    ) {}
+
+    public function getProducts(array $filters = []): LengthAwarePaginator
+    {
+        return $this->productRepository->getFilteredProducts($filters);
+    }
+
+    public function createProduct(array $data): Product
+    {
+        // Logique métier avant création
+        $data['sku'] = $this->generateSKU($data);
+        
+        return $this->productRepository->create($data);
+    }
+
+    private function generateSKU(array $data): string
+    {
+        return strtoupper(substr($data['brand'], 0, 3)) . '-' . 
+               strtoupper(substr($data['category'], 0, 3)) . '-' . 
+               time();
+    }
+}
+```
+
+### 5. Repositories pour accès aux données
+```php
+<?php
+
+namespace App\Repositories;
+
+use App\Models\Product;
+use Illuminate\Pagination\LengthAwarePaginator;
+
+class ProductRepository
+{
+    public function getFilteredProducts(array $filters = []): LengthAwarePaginator
+    {
+        $query = Product::query()
+            ->with(['seller', 'reviews'])
+            ->active();
+
+        if (isset($filters['category'])) {
+            $query->where('category', $filters['category']);
+        }
+
+        if (isset($filters['brand'])) {
+            $query->where('brand', 'like', '%' . $filters['brand'] . '%');
+        }
+
+        if (isset($filters['price_min'])) {
+            $query->where('price', '>=', $filters['price_min']);
+        }
+
+        if (isset($filters['price_max'])) {
+            $query->where('price', '<=', $filters['price_max']);
+        }
+
+        return $query->paginate(20);
+    }
+
+    public function create(array $data): Product
+    {
+        return Product::create($data);
+    }
+}
+```
+
+### 6. Enums pour les constantes
+```php
+<?php
+
+namespace App\Enums;
+
+enum ProductCategory: string
+{
+    case FREINAGE = 'freinage';
+    case MOTEUR = 'moteur';
+    case SUSPENSION = 'suspension';
+    case CARROSSERIE = 'carrosserie';
+    case PNEUMATIQUES = 'pneumatiques';
+    case ELECTRICITE = 'electricite';
+
+    public function label(): string
+    {
+        return match($this) {
+            self::FREINAGE => 'Freinage',
+            self::MOTEUR => 'Moteur',
+            self::SUSPENSION => 'Suspension',
+            self::CARROSSERIE => 'Carrosserie',
+            self::PNEUMATIQUES => 'Pneumatiques',
+            self::ELECTRICITE => 'Électricité',
+        };
+    }
+}
+```
+
+## 🔐 AUTHENTIFICATION ET PERMISSIONS
+
+### Middleware de rôles
+```php
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+
+class CheckUserRole
+{
+    public function handle(Request $request, Closure $next, string ...$roles)
+    {
+        if (!$request->user() || !in_array($request->user()->role->value, $roles)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Accès non autorisé'
+            ], 403);
+        }
+
+        return $next($request);
+    }
+}
+```
+
+### Routes API avec groupes
+```php
+// routes/api.php
+Route::prefix('v1')->group(function () {
+    // Routes publiques
+    Route::post('/auth/register', [AuthController::class, 'register']);
+    Route::post('/auth/login', [AuthController::class, 'login']);
+    Route::get('/products', [ProductController::class, 'index']);
+
+    // Routes authentifiées
+    Route::middleware('auth:sanctum')->group(function () {
+        Route::post('/auth/logout', [AuthController::class, 'logout']);
+        Route::get('/auth/me', [AuthController::class, 'me']);
+
+        // Routes CLIENT
+        Route::middleware('role:CLIENT')->group(function () {
+            Route::post('/orders', [OrderController::class, 'store']);
+            Route::get('/orders', [OrderController::class, 'index']);
+        });
+
+        // Routes VENDEUR
+        Route::middleware('role:VENDEUR')->group(function () {
+            Route::post('/products', [ProductController::class, 'store']);
+            Route::put('/products/{product}', [ProductController::class, 'update']);
+            Route::get('/seller/orders', [SellerOrderController::class, 'index']);
+        });
+
+        // Routes TRANSPORTEUR
+        Route::middleware('role:TRANSPORTEUR')->group(function () {
+            Route::get('/deliveries', [DeliveryController::class, 'index']);
+            Route::put('/deliveries/{delivery}', [DeliveryController::class, 'update']);
+        });
+    });
+});
+```
+
+## 📊 VALIDATION ET REQUESTS
+
+### Form Requests avec règles personnalisées
+```php
+<?php
+
+namespace App\Http\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+use App\Enums\ProductCategory;
+use App\Enums\ProductCondition;
+
+class StoreProductRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return $this->user()->role->value === 'VENDEUR';
+    }
+
+    public function rules(): array
+    {
+        return [
+            'name' => 'required|string|max:255',
+            'description' => 'required|string',
+            'price' => 'required|numeric|min:0',
+            'category' => 'required|in:' . implode(',', array_column(ProductCategory::cases(), 'value')),
+            'brand' => 'required|string|max:100',
+            'condition_type' => 'required|in:' . implode(',', array_column(ProductCondition::cases(), 'value')),
+            'in_stock' => 'required|integer|min:0',
+            'vehicle_compatibility' => 'array',
+            'vehicle_compatibility.*' => 'string',
+            'features' => 'array',
+            'features.*' => 'string',
+            'images' => 'array|max:5',
+            'images.*' => 'image|mimes:jpeg,png,jpg|max:2048'
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'name.required' => 'Le nom du produit est obligatoire',
+            'price.required' => 'Le prix est obligatoire',
+            'category.required' => 'La catégorie est obligatoire',
+        ];
+    }
+}
+```
+
+## 🧪 TESTS AUTOMATISÉS
+
+### Structure des tests
+```php
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Models\Product;
+use App\Enums\ProductCategory;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class ProductTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_user_can_create_product()
+    {
+        $seller = User::factory()->seller()->create();
+        $this->actingAs($seller, 'sanctum');
+
+        $productData = [
+            'name' => 'Plaquettes de frein',
+            'description' => 'Plaquettes de frein haute qualité',
+            'price' => 89.99,
+            'category' => ProductCategory::FREINAGE->value,
+            'brand' => 'Bosch',
+            'condition_type' => 'neuf',
+            'in_stock' => 10
+        ];
+
+        $response = $this->postJson('/api/v1/products', $productData);
+
+        $response->assertStatus(201)
+                ->assertJson([
+                    'success' => true,
+                    'message' => 'Produit créé avec succès'
+                ]);
+
+        $this->assertDatabaseHas('products', [
+            'name' => 'Plaquettes de frein',
+            'seller_id' => $seller->id
+        ]);
+    }
+}
+```
+
+## 🎨 INSTRUCTIONS SPÉCIALES POUR CURSOR
+
+### Lorsque vous créez du code Laravel :
+
+1. **TOUJOURS utiliser** le Repository Pattern et Service Layer
+2. **TOUJOURS créer** des Form Requests pour la validation
+3. **TOUJOURS créer** des API Resources pour les réponses
+4. **TOUJOURS utiliser** les Enums pour les constantes
+5. **TOUJOURS ajouter** des tests Feature pour les endpoints
+6. **TOUJOURS respecter** le format de réponse JSON standardisé
+7. **TOUJOURS vérifier** les permissions par rôle
+8. **TOUJOURS utiliser** les relations Eloquent plutôt que les jointures manuelles
+9. **TOUJOURS ajouter** les cast appropriés dans les modèles
+10. **TOUJOURS utiliser** les scopes pour les requêtes communes
+
+### Structure automatique à créer pour chaque nouvelle entité :
+1. Migration
+2. Model avec relations et casts
+3. Repository
+4. Service
+5. Controller
+6. Form Requests (Store/Update)
+7. API Resource
+8. Tests Feature
+9. Seeder/Factory (si nécessaire)
+
+### Commandes artisan utiles à proposer :
+```bash
+# Créer une API complète pour un modèle
+php artisan make:model Product -a
+php artisan make:resource ProductResource
+php artisan make:repository ProductRepository
+php artisan make:service ProductService
+
+# Générer les seeders avec des données réalistes
+php artisan make:seeder ProductSeeder
+php artisan make:factory ProductFactory
+
+# Créer les tests
+php artisan make:test ProductTest
+```
+
+### Optimisations à toujours inclure :
+- Pagination sur les listes
+- Eager loading des relations
+- Cache pour les données statiques
+- Validation des uploads d'images
+- Logs des actions importantes
+- Rate limiting sur les API
+
+### Sécurité à toujours vérifier :
+- Authentification Sanctum
+- Autorisation par rôle
+- Validation des inputs
+- Protection CSRF (si nécessaire)
+- Sanitization des données
+- Rate limiting
+
+**🎯 OBJECTIF : Créer une API Laravel robuste, sécurisée et maintenable pour la plateforme SERP avec toutes les fonctionnalités e-commerce et réseau social.**
