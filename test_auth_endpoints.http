@@ -1,0 +1,262 @@
+### 🔐 Tests des Endpoints d'Authentification SERP API
+
+# Variables
+@baseUrl = http://localhost:8000/api/v1/auth
+@token = 
+
+### 1. 📝 Test Enregistrement - Nouveau Client
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Test Client",
+  "email": "test.client@example.com",
+  "password": "TestPassword123!",
+  "password_confirmation": "TestPassword123!",
+  "role": "CLIENT",
+  "phone": "06 11 22 33 44",
+  "address": "456 avenue des Tests",
+  "city": "Lyon",
+  "postal_code": "69000",
+  "country": "France"
+}
+
+### 2. 📝 Test Enregistrement - Nouveau Vendeur
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Auto Pièces Test",
+  "email": "contact@autopiecestest.fr",
+  "password": "VendeurPassword123!",
+  "password_confirmation": "VendeurPassword123!",
+  "role": "VENDEUR",
+  "phone": "01 23 45 67 89",
+  "address": "789 boulevard du Commerce",
+  "city": "Marseille",
+  "postal_code": "13000",
+  "country": "France",
+  "company_name": "Auto Pièces Test SARL",
+  "siret": "98765432109876",
+  "tva_number": "FR98765432109"
+}
+
+### 3. 🔑 Test Connexion - Client existant
+POST {{baseUrl}}/login
+Content-Type: application/json
+
+{
+  "email": "pierre.martin@email.com",
+  "password": "password123"
+}
+
+### 4. 🔑 Test Connexion - Vendeur existant
+POST {{baseUrl}}/login
+Content-Type: application/json
+
+{
+  "email": "contact@autopiecesplus.fr",
+  "password": "password123"
+}
+
+### 5. 🔑 Test Connexion - Transporteur existant
+POST {{baseUrl}}/login
+Content-Type: application/json
+
+{
+  "email": "a.moreau@expressliv.fr",
+  "password": "password123"
+}
+
+### 6. 👤 Test Profil utilisateur (nécessite un token)
+# Copiez le token de la réponse de connexion ci-dessus dans @token
+GET {{baseUrl}}/me
+Authorization: Bearer {{token}}
+
+### 7. 🔄 Test Rafraîchissement du token
+POST {{baseUrl}}/refresh
+Authorization: Bearer {{token}}
+
+### 8. 🚪 Test Déconnexion
+POST {{baseUrl}}/logout
+Authorization: Bearer {{token}}
+
+### 9. ❌ Test Erreur - Email déjà utilisé
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Test Duplicate",
+  "email": "pierre.martin@email.com",
+  "password": "TestPassword123!",
+  "password_confirmation": "TestPassword123!",
+  "role": "CLIENT"
+}
+
+### 10. ❌ Test Erreur - Mot de passe incorrect
+POST {{baseUrl}}/login
+Content-Type: application/json
+
+{
+  "email": "pierre.martin@email.com",
+  "password": "mauvais_mot_de_passe"
+}
+
+### 11. ❌ Test Erreur - Email invalide
+POST {{baseUrl}}/login
+Content-Type: application/json
+
+{
+  "email": "email-invalide",
+  "password": "password123"
+}
+
+### 12. ❌ Test Erreur - Confirmation mot de passe
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Test Error",
+  "email": "test.error@example.com",
+  "password": "TestPassword123!",
+  "password_confirmation": "MotDePasseDifférent",
+  "role": "CLIENT"
+}
+
+### 13. ❌ Test Erreur - Rôle invalide
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Test Role Error",
+  "email": "test.role@example.com",
+  "password": "TestPassword123!",
+  "password_confirmation": "TestPassword123!",
+  "role": "ROLE_INEXISTANT"
+}
+
+### 14. ❌ Test Erreur - Accès sans token
+GET {{baseUrl}}/me
+
+### 15. ❌ Test Erreur - Token invalide
+GET {{baseUrl}}/me
+Authorization: Bearer token_invalide_123
+
+### 16. 🧪 Test complet - Workflow d'authentification
+# 1. Enregistrement
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Workflow Test",
+  "email": "workflow.test@example.com",
+  "password": "WorkflowTest123!",
+  "password_confirmation": "WorkflowTest123!",
+  "role": "MECANICIEN",
+  "company_name": "Garage Workflow"
+}
+
+### 17. 🧪 Test SIRET unique
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Test SIRET",
+  "email": "test.siret@example.com",
+  "password": "TestPassword123!",
+  "password_confirmation": "TestPassword123!",
+  "role": "GARAGE",
+  "company_name": "Garage Test SIRET",
+  "siret": "12345678901234"
+}
+
+### 18. 🧪 Test tous les rôles
+# CLIENT
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Test CLIENT",
+  "email": "test.client.role@example.com",
+  "password": "TestPassword123!",
+  "password_confirmation": "TestPassword123!",
+  "role": "CLIENT"
+}
+
+###
+# VENDEUR
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Test VENDEUR",
+  "email": "test.vendeur.role@example.com",
+  "password": "TestPassword123!",
+  "password_confirmation": "TestPassword123!",
+  "role": "VENDEUR"
+}
+
+###
+# TRANSPORTEUR
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Test TRANSPORTEUR",
+  "email": "test.transporteur.role@example.com",
+  "password": "TestPassword123!",
+  "password_confirmation": "TestPassword123!",
+  "role": "TRANSPORTEUR"
+}
+
+###
+# MECANICIEN
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Test MECANICIEN",
+  "email": "test.mecanicien.role@example.com",
+  "password": "TestPassword123!",
+  "password_confirmation": "TestPassword123!",
+  "role": "MECANICIEN"
+}
+
+###
+# GARAGE
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Test GARAGE",
+  "email": "test.garage.role@example.com",
+  "password": "TestPassword123!",
+  "password_confirmation": "TestPassword123!",
+  "role": "GARAGE"
+}
+
+###
+# GROSSISTE
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Test GROSSISTE",
+  "email": "test.grossiste.role@example.com",
+  "password": "TestPassword123!",
+  "password_confirmation": "TestPassword123!",
+  "role": "GROSSISTE"
+}
+
+###
+# PARTICULIER
+POST {{baseUrl}}/register
+Content-Type: application/json
+
+{
+  "name": "Test PARTICULIER",
+  "email": "test.particulier.role@example.com",
+  "password": "TestPassword123!",
+  "password_confirmation": "TestPassword123!",
+  "role": "PARTICULIER"
+}
